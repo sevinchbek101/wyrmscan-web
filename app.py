@@ -2,20 +2,30 @@
 """
 Wyrmscan Web - kichik web versiyasi (v0.1)
 ------------------------------------------
-AI agent (Google Gemini) ga buyruqni web sahifada berasiz. Agent skaner vositalarini ishlatadi va natijani O'zbek tilida qisqa qilib beradi.
+AI agent (Google Gemini) ga buyruqni web sahifada berasiz.
+Agent faqat nmap vositasini ishlatadi va natijani O'zbek tilida qisqa qilib beradi:
+ochiq portlar va har bir port orqali nima qilish mumkinligi.
 
 Ishga tushirish:  ./venv/bin/python app.py
 """
 
+import getpass
 import json
 import os
+import platform
 import queue
 import re
+import shlex
 import shutil
 import subprocess
+import sys
+import tarfile
+import tempfile
 import threading
 import time
+import urllib.request
 import uuid
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -44,8 +54,8 @@ def load_api_key() -> str:
 
 
 API_KEY = load_api_key()
-MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.1-flash-lite"]
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
 MAX_TOKENS = 4096
 MAX_LOOP_STEPS = 12
 MAX_TOOL_OUTPUT = 8000
@@ -56,7 +66,6 @@ API_TIMEOUT_MS = 180000
 
 TARGETS_FILE = BASE_DIR / "targets.json"
 AUDIT_LOG_FILE = BASE_DIR / "audit_log.jsonl"
-
 
 def find_binary(name: str) -> Optional[str]:
     found = shutil.which(name)
@@ -75,6 +84,385 @@ WHATWEB_BIN = find_binary("whatweb")
 NMAP_DATA_DIR = (
     BASE_DIR / "bin" / "nmap-data" if (BASE_DIR / "bin" / "nmap-data").exists() else None
 )
+
+# ============================================================
+# 0b. DASTURLARNI AVTOMATIK O'RNATISH
+# ============================================================
+SUDO_PASSWORD: Optional[str] = None
+INSTALL_LOCK = threading.Lock()
+INSTALL_ERRORS: Dict[str, str] = {}
+_APT_UPDATED = False
+TOOL_NAMES = ("nmap", "rustscan", "nikto", "whatweb")
+
+
+def get_tool_binary(name: str) -> Optional[str]:
+    """Find a tool binary on PATH or in ./bin and refresh the global variable."""
+    global NMAP_BIN, RUSTSCAN_BIN, NIKTO_BIN, WHATWEB_BIN
+    path = find_binary(name)
+    if name == "nmap":
+        NMAP_BIN = path
+    elif name == "rustscan":
+        RUSTSCAN_BIN = path
+    elif name == "nikto":
+        NIKTO_BIN = path
+    elif name == "whatweb":
+        WHATWEB_BIN = path
+    return path
+
+
+def ask_sudo_password() -> None:
+    """Ask for the computer password at startup (needed for sudo installs)."""
+    global SUDO_PASSWORD
+    if os.geteuid() == 0:
+        return
+    if not sys.stdin.isatty():
+        print("[!] Terminal yo'q: parol so'ralmadi, o'rnatish sudo -n bilan uriladi.")
+        return
+    print("=" * 62)
+    print("Wyrmscan Web: nmap, RustScan, Nikto, WhatWeb kerak bo'lsa")
+    print("avtomatik o'rnatiladi. Buning uchun kompyuter paroli kerak.")
+    print("Parol faqat xotirada turadi va hech qayerga yozilmaydi.")
+    print("=" * 62)
+    for _ in range(3):
+        try:
+            password = getpass.getpass("Kompyuter paroli (ko'rinmaydi): ")
+        except (EOFError, KeyboardInterrupt):
+            print("\nParol kiritilmadi. O'rnatishlar sudo -n bilan uriladi.")
+            return
+        if not password:
+            print("Parol bo'sh. O'rnatishlar sudo -n bilan uriladi.")
+            return
+        try:
+            check = subprocess.run(
+                ["sudo", "-S", "-k", "-v", "-p", ""],
+                input=password + "\n",
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except Exception as e:
+            print(f"Parolni tekshirib bo'lmadi: {e}")
+            return
+        if check.returncode == 0:
+            SUDO_PASSWORD = password
+            print("[+] Parol qabul qilindi.")
+            return
+        print("[-] Parol noto'g'ri. Yana urinib ko'ring.")
+    print("[-] Parol tasdiqlanmadi. O'rnatishlar sudo -n bilan uriladi.")
+
+
+def run_elevated(args: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
+    env = os.environ.copy()
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    if os.geteuid() == 0:
+        return subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+            env=env,
+        )
+    if SUDO_PASSWORD:
+        return subprocess.run(
+            ["sudo", "-S", "-p", ""] + args,
+            input=SUDO_PASSWORD + "\n",
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+            env=env,
+        )
+    return subprocess.run(
+        ["sudo", "-n"] + args,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=timeout,
+        env=env,
+    )
+
+
+def _short_error(proc: subprocess.CompletedProcess) -> str:
+    text = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
+    return text[-400:] if text else f"xato kodi {proc.returncode}"
+
+
+def _apt_install(package: str) -> Tuple[bool, str]:
+    global _APT_UPDATED
+    if not _APT_UPDATED:
+        try:
+            run_elevated(["apt-get", "update", "-y"], timeout=300)
+        except Exception:
+            pass
+        _APT_UPDATED = True
+    cmd = ["apt-get", "install", "-y", "--no-install-recommends", "--fix-missing", package]
+    try:
+        proc = run_elevated(cmd, timeout=900)
+    except subprocess.TimeoutExpired:
+        return False, f"apt-get install {package}: vaqt tugadi"
+    if proc.returncode == 0:
+        return True, ""
+    first_err = _short_error(proc)
+    # apt holatini to'g'rilab qayta urinamiz
+    for fix in (["dpkg", "--configure", "-a"], ["apt-get", "-f", "install", "-y"]):
+        try:
+            run_elevated(fix, timeout=300)
+        except Exception:
+            pass
+    try:
+        proc = run_elevated(cmd, timeout=900)
+    except subprocess.TimeoutExpired:
+        return False, f"apt-get install {package}: vaqt tugadi"
+    if proc.returncode == 0:
+        return True, ""
+    return False, f"apt-get install {package}: {_short_error(proc) or first_err}"
+
+
+def _find_file(root: Path, name: str) -> Optional[Path]:
+    for p in root.rglob("*"):
+        if p.is_file() and p.name == name:
+            return p
+    return None
+
+
+def _download_rustscan_binary() -> Tuple[bool, str]:
+    """Download the latest RustScan release into bin/rustscan (no sudo needed)."""
+    if platform.system().lower() != "linux":
+        return False, "RustScan avtomatik yuklash faqat Linux uchun"
+    api_url = "https://api.github.com/repos/bee-san/RustScan/releases/latest"
+    try:
+        req = urllib.request.Request(api_url, headers={"User-Agent": "wyrmscan-web"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            release = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception as e:
+        return False, f"GitHub releases ga ulanib bo'lmadi: {e}"
+
+    machine = platform.machine().lower()
+    if machine in ("x86_64", "amd64"):
+        arch = "amd64"
+    elif machine in ("aarch64", "arm64"):
+        arch = "arm64"
+    else:
+        arch = machine
+    assets = release.get("assets", []) if isinstance(release, dict) else []
+    preferred: List[Dict[str, Any]] = []
+    fallback: List[Dict[str, Any]] = []
+    for a in assets:
+        n = str(a.get("name", "")).lower()
+        if "linux" not in n:
+            continue
+        if arch in n:
+            if n.endswith((".tar.gz", ".tgz", ".zip", ".deb")):
+                preferred.append(a)
+        else:
+            fallback.append(a)
+    if not preferred:
+        preferred = fallback
+    if not preferred:
+        return False, "RustScan relizida Linux uchun fayl topilmadi"
+
+    bin_dir = BASE_DIR / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="wyrmscan-rustscan-"))
+    last_err = ""
+    try:
+        for asset in preferred[:3]:
+            name = str(asset.get("name", ""))
+            url = str(asset.get("browser_download_url", ""))
+            if not url:
+                continue
+            archive = tmp / name
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "wyrmscan-web"})
+                with urllib.request.urlopen(req, timeout=180) as resp, archive.open("wb") as f:
+                    shutil.copyfileobj(resp, f)
+                extract_dir = tmp / ("x-" + name)
+                extract_dir.mkdir(exist_ok=True)
+                low = name.lower()
+                if low.endswith(".deb"):
+                    proc = subprocess.run(
+                        ["dpkg-deb", "-x", str(archive), str(extract_dir)],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                    )
+                    if proc.returncode != 0:
+                        last_err = (proc.stderr or "").strip()[-200:]
+                        continue
+                elif low.endswith((".tar.gz", ".tgz")):
+                    with tarfile.open(archive, "r:gz") as tf:
+                        tf.extractall(extract_dir)
+                elif low.endswith(".zip"):
+                    with zipfile.ZipFile(archive) as zf:
+                        zf.extractall(extract_dir)
+                else:
+                    continue
+                found = _find_file(extract_dir, "rustscan")
+                if not found:
+                    last_err = f"{name} ichida rustscan binari yo'q"
+                    continue
+                target = bin_dir / "rustscan"
+                shutil.copy2(found, target)
+                target.chmod(0o755)
+                return True, ""
+            except Exception as e:
+                last_err = f"{name}: {e}"
+                continue
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return False, last_err or "RustScan yuklab bo'lmadi"
+
+
+REPAIR_ALLOWED = {
+    "apt-get", "apt", "aptitude", "dpkg", "dpkg-deb", "curl", "wget", "tar", "unzip",
+    "gzip", "chmod", "mkdir", "cp", "mv", "rm", "ln", "pip3", "pip", "python3",
+    "cargo", "git", "snap", "add-apt-repository", "gpg", "lsb_release", "uname",
+    "which", "file", "tee", "echo",
+}
+REPAIR_BAD = (
+    "mkfs", "dd if=", "rm -rf /", "shutdown", "reboot", "passwd", "chmod 777 /",
+    "> /dev/", ":(){", "| sh", "| bash", "|sh", "|bash", "init 0", "init 6",
+)
+
+
+def _repair_commands_from_ai(tool: str, error: str) -> List[List[str]]:
+    """Ask Gemini for safe shell commands that can fix a failed install."""
+    if not (API_KEY and API_KEY != "your_api_key_here"):
+        return []
+    from google.genai import types
+
+    prompt = (
+        f"Linux (Debian/Ubuntu) da '{tool}' dasturini avtomatik o'rnatish muvaffaqiyatsiz bo'ldi.\n"
+        f"Xato:\n{error[:1200]}\n\n"
+        "Muammoni tuzatish uchun kerak bo'lgan shell buyruqlar ro'yxatini FAQAT JSON massiv "
+        "ko'rinishida qaytar (boshqa matn yo'q). Buyruqlar 'sudo' siz bo'lsin. "
+        "Maksimal 6 ta buyruq. Faqat o'rnatish/tuzatishga tegishli xavfsiz buyruqlar "
+        "(apt-get, dpkg, curl, tar, chmod, pip3, cargo va h.k.)."
+    )
+    try:
+        response = get_client().models.generate_content(
+            model=MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=(
+                    "You fix Linux package installation problems. "
+                    "Reply only with a JSON array of shell commands, without sudo."
+                ),
+                max_output_tokens=1024,
+            ),
+        )
+        text = (getattr(response, "text", "") or "").strip()
+    except Exception:
+        return []
+    match = re.search(r"\[[\s\S]*\]", text)
+    if not match:
+        return []
+    try:
+        raw_cmds = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(raw_cmds, list):
+        return []
+    cmds: List[List[str]] = []
+    for item in raw_cmds[:6]:
+        cmd = str(item).strip()
+        if not cmd:
+            continue
+        if cmd.startswith("sudo "):
+            cmd = cmd[5:].strip()
+        low = cmd.lower()
+        if any(bad in low for bad in REPAIR_BAD):
+            continue
+        try:
+            parts = shlex.split(cmd)
+        except ValueError:
+            continue
+        if not parts or parts[0] not in REPAIR_ALLOWED:
+            continue
+        cmds.append(parts)
+    return cmds
+
+
+def _ai_repair_install(tool: str, error: str) -> bool:
+    cmds = _repair_commands_from_ai(tool, error)
+    if not cmds:
+        return False
+    print(f"[*] AI {tool} o'rnatish xatosini tuzatishga urinadi ({len(cmds)} buyruq)...")
+    audit_log({"operator": "system", "event": "ai_repair_start", "tool": tool, "commands": len(cmds)})
+    for args in cmds:
+        try:
+            proc = run_elevated(args, timeout=600)
+        except Exception as e:
+            print(f"    buyruq ishlamadi: {' '.join(args)} -> {e}")
+            continue
+        if proc.returncode != 0:
+            print(f"    buyruq xato berdi: {' '.join(args)}")
+        if get_tool_binary(tool):
+            return True
+    return bool(get_tool_binary(tool))
+
+
+def install_tool(name: str) -> Optional[str]:
+    """Install a missing tool. Try apt, downloadable binary, then AI repair."""
+    path = get_tool_binary(name)
+    if path:
+        return path
+    with INSTALL_LOCK:
+        path = get_tool_binary(name)
+        if path:
+            return path
+        print(f"[*] {name} topilmadi. Avtomatik o'rnatish boshlandi...")
+        audit_log({"operator": "system", "event": "tool_install_start", "tool": name})
+        errors: List[str] = []
+        if name in ("nmap", "nikto", "whatweb"):
+            ok, err = _apt_install(name)
+            if not ok:
+                errors.append(err)
+        elif name == "rustscan":
+            ok, err = _apt_install("rustscan")
+            if not ok:
+                errors.append(err)
+            if not get_tool_binary("rustscan"):
+                ok, err = _download_rustscan_binary()
+                if not ok:
+                    errors.append(err)
+        else:
+            errors.append(f"'{name}' uchun o'rnatish usuli yo'q")
+        path = get_tool_binary(name)
+        if not path:
+            error_text = "; ".join(e for e in errors if e)
+            if _ai_repair_install(name, error_text):
+                path = get_tool_binary(name)
+            else:
+                errors.append("AI tuzatish urinishi ham natija bermadi")
+        if path:
+            INSTALL_ERRORS.pop(name, None)
+            print(f"[+] {name} o'rnatildi: {path}")
+            audit_log({"operator": "system", "event": "tool_installed", "tool": name, "path": path})
+        else:
+            msg = "; ".join(e for e in errors if e)[:600]
+            INSTALL_ERRORS[name] = msg
+            print(f"[!] {name} o'rnatilmadi: {msg}")
+            audit_log({"operator": "system", "event": "tool_install_failed", "tool": name, "error": msg})
+        return path
+
+
+def ensure_tool(name: str) -> Optional[str]:
+    return get_tool_binary(name) or install_tool(name)
+
+
+def auto_install_missing_tools() -> None:
+    missing = [n for n in TOOL_NAMES if not get_tool_binary(n)]
+    if not missing:
+        print("[+] Barcha vositalar mavjud: nmap, rustscan, nikto, whatweb")
+        return
+    print(f"[*] Yetishmayotgan vositalar: {', '.join(missing)}")
+    for name in missing:
+        install_tool(name)
+
 
 SYSTEM_PROMPT = (
     "You are 'Wyrmscan', a network scanning assistant running in a web chat. You have four "
@@ -281,14 +669,15 @@ def ensure_all_ports_listed(report: str, ports: List[Tuple[str, str, str]]) -> s
 def run_nmap(
     host: str, port: Optional[int] = None, scheme: Optional[str] = None, mode: str = "top100"
 ) -> str:
-    if not NMAP_BIN:
-        return (
-            "XATO: nmap topilmadi. O'rnating: sudo apt install nmap "
-            "(yoki nmap faylini 'bin/nmap' ga qo'ying)."
+    bin_path = ensure_tool("nmap")
+    if not bin_path:
+        err = INSTALL_ERRORS.get("nmap", "")
+        return "XATO: nmap topilmadi va avtomatik o'rnatib bo'lmadi." + (
+            f" Sabab: {err}" if err else ""
         )
     if mode not in SCAN_MODES:
         mode = "top100"
-    cmd = [NMAP_BIN, "-sV", "-T4"]
+    cmd = [bin_path, "-sV", "-T4"]
     if NMAP_DATA_DIR:
         cmd.append(f"--datadir={NMAP_DATA_DIR}")
     if port:
@@ -321,12 +710,13 @@ def web_url(host: str, port: Optional[int], scheme: Optional[str]) -> str:
 def run_rustscan(
     host: str, port: Optional[int] = None, scheme: Optional[str] = None, mode: str = "top100"
 ) -> str:
-    if not RUSTSCAN_BIN:
-        return (
-            "XATO: rustscan topilmadi. O'rnating: sudo apt install rustscan "
-            "(yoki faylni 'bin/rustscan' ga qo'ying)."
+    bin_path = ensure_tool("rustscan")
+    if not bin_path:
+        err = INSTALL_ERRORS.get("rustscan", "")
+        return "XATO: rustscan topilmadi va avtomatik o'rnatib bo'lmadi." + (
+            f" Sabab: {err}" if err else ""
         )
-    cmd = [RUSTSCAN_BIN, "-a", host, "--ulimit", "5000", "--no-config"]
+    cmd = [bin_path, "-a", host, "--ulimit", "5000", "--no-config"]
     nmap_args = ["-sV", "-T4"]
     if port:
         nmap_args = ["-p", str(port)] + nmap_args
@@ -344,13 +734,14 @@ def run_rustscan(
 def run_nikto(
     host: str, port: Optional[int] = None, scheme: Optional[str] = None, mode: str = "top100"
 ) -> str:
-    if not NIKTO_BIN:
-        return (
-            "XATO: nikto topilmadi. O'rnating: sudo apt install nikto "
-            "(yoki faylni 'bin/nikto' ga qo'ying)."
+    bin_path = ensure_tool("nikto")
+    if not bin_path:
+        err = INSTALL_ERRORS.get("nikto", "")
+        return "XATO: nikto topilmadi va avtomatik o'rnatib bo'lmadi." + (
+            f" Sabab: {err}" if err else ""
         )
     url = web_url(host, port, scheme)
-    cmd = [NIKTO_BIN, "-h", url, "-nointeractive"]
+    cmd = [bin_path, "-h", url, "-nointeractive"]
     try:
         result = subprocess.run(
             cmd, capture_output=True, text=True, errors="replace", timeout=300
@@ -366,13 +757,14 @@ def run_nikto(
 def run_whatweb(
     host: str, port: Optional[int] = None, scheme: Optional[str] = None, mode: str = "top100"
 ) -> str:
-    if not WHATWEB_BIN:
-        return (
-            "XATO: whatweb topilmadi. O'rnating: sudo apt install whatweb "
-            "(yoki faylni 'bin/whatweb' ga qo'ying)."
+    bin_path = ensure_tool("whatweb")
+    if not bin_path:
+        err = INSTALL_ERRORS.get("whatweb", "")
+        return "XATO: whatweb topilmadi va avtomatik o'rnatib bo'lmadi." + (
+            f" Sabab: {err}" if err else ""
         )
     url = web_url(host, port, scheme)
-    cmd = [WHATWEB_BIN, "--color=never", "--no-errors", "-a", "1", url]
+    cmd = [bin_path, "--color=never", "--no-errors", "-a", "1", url]
     try:
         result = subprocess.run(
             cmd, capture_output=True, text=True, errors="replace", timeout=120
@@ -825,4 +1217,6 @@ def new_session():
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "3000"))
+    ask_sudo_password()
+    auto_install_missing_tools()
     app.run(host="0.0.0.0", port=port, threaded=True, debug=False)
