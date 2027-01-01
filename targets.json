@@ -1,0 +1,8 @@
+{
+    "_comment": "Faqat shartnoma/ruxsat bilan tasdiqlangan domenlarni shu yerga qo'shing. Bare host (masalan 'localhost') istalgan portga ruxsat beradi; 'localhost:8080' faqat o'sha portga ruxsat beradi.",
+    "allowed": [
+        "example.com",
+        "localhost",
+        "127.0.0.1"
+    ]
+}
