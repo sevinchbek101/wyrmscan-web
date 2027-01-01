@@ -151,7 +151,9 @@
   <div class="logo">WYRMs<span>CAN</span> <span style="color:var(--dim);font-size:12px;font-weight:400">web</span></div>
   <div class="badges">
     <span class="badge">AI: Gemini — {{ model }}</span>
-    <span class="badge {{ 'ok' if nmap_found else 'bad' }}">nmap: {{ 'topildi' if nmap_found else 'yo‘q' }}</span>
+    {% for tname, tfound in tool_badges %}
+    <span class="badge {{ 'ok' if tfound else 'bad' }}">{{ tname }}: {{ 'bor' if tfound else 'yo‘q' }}</span>
+    {% endfor %}
     <span class="badge {{ 'ok' if api_key_set else 'bad' }}">API kalit: {{ 'bor' if api_key_set else 'yo‘q' }}</span>
   </div>
   <div class="spacer"></div>
@@ -175,11 +177,13 @@
     <div id="chat">
       <div class="empty" id="empty">
         <h3>Buyruqni shu yerga yozing</h3>
-        <p>Agent faqat nmap bilan skanerlaydi va ochiq portlarni o‘zbek tilida qisqa qilib aytadi.</p>
+        <p>Agent nmap, RustScan, Nikto va WhatWeb bilan skanerlaydi va natijani o‘zbek tilida qisqa qilib aytadi.</p>
         <div class="chips">
           <span class="chip">example.com — barcha portlarni to‘liq tekshir</span>
           <span class="chip">localhost — eng mashhur 1000 portni tekshir</span>
           <span class="chip">127.0.0.1 — eng mashhur 100 portni tez tekshir</span>
+          <span class="chip">localhost — saytni nikto bilan tekshir</span>
+          <span class="chip">localhost — sayt qanday texnologiyada yozilgan</span>
         </div>
       </div>
     </div>
