@@ -2,7 +2,12 @@
 """
 Wyrmscan Web - kichik web versiyasi (v0.1)
 ------------------------------------------
-AI agent (Google Gemini) ga buyruqni web sahifada berasiz.\nAgent faqat nmap vositasini ishlatadi va natijani O'zbek tilida qisqa qilib beradi:\nochiq portlar va har bir port orqali nima qilish mumkinligi.\n\nIshga tushirish:  ./venv/bin/python app.py\n"""
+AI agent (Google Gemini) ga buyruqni web sahifada berasiz.
+Agent faqat nmap vositasini ishlatadi va natijani O'zbek tilida qisqa qilib beradi:
+ochiq portlar va har bir port orqali nima qilish mumkinligi.
+
+Ishga tushirish:  ./venv/bin/python app.py
+"""
 
 import json
 import os
