@@ -122,7 +122,21 @@
     display: flex; gap: 10px; padding: 14px 24px; border-top: 1px solid var(--border);
     background: rgba(11,15,20,.85);
   }
+  form.composer { position: relative; align-items: center; }
   form.composer input { flex: 1; padding: 12px 14px; font-size: 14px; }
+  .scan-menu { position: relative; }
+  .scan-menu-list {
+    display: none; position: absolute; bottom: calc(100% + 8px); right: 0; min-width: 230px;
+    flex-direction: column; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 6px; gap: 2px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  }
+  .scan-menu-list.open { display: flex; }
+  .scan-menu-list button {
+    font: inherit; font-size: 13px; text-align: left; background: none; border: none;
+    color: var(--text); padding: 8px 10px; border-radius: 6px; cursor: pointer;
+  }
+  .scan-menu-list button:hover { background: #12303c; color: var(--cyan); }
+  .scan-menu-list button small { display: block; color: var(--dim); font-size: 11px; margin-top: 2px; }
   footer { text-align: center; font-size: 11px; color: var(--dim); padding: 0 0 8px; }
   @media (max-width: 820px) {
     .layout { flex-direction: column; }
@@ -161,15 +175,23 @@
     <div id="chat">
       <div class="empty" id="empty">
         <h3>Buyruqni shu yerga yozing</h3>
-        <p>AI agent nmap va web tekshiruvlarini o‘zi tanlaydi, natijalarni o‘zbek tilida hisobot qiladi.</p>
+        <p>Agent faqat nmap bilan skanerlaydi va ochiq portlarni o‘zbek tilida qisqa qilib aytadi.</p>
         <div class="chips">
-          <span class="chip">example.com saytidagi ochiq portlarni top</span>
-          <span class="chip">localhost:3000 dagi zaifliklarni top</span>
-          <span class="chip">scan example.com for vulnerabilities</span>
+          <span class="chip">example.com — barcha portlarni to‘liq tekshir</span>
+          <span class="chip">localhost — eng mashhur 1000 portni tekshir</span>
+          <span class="chip">127.0.0.1 — eng mashhur 100 portni tez tekshir</span>
         </div>
       </div>
     </div>
     <form class="composer" id="composer">
+      <div class="scan-menu">
+        <button class="btn" type="button" id="scanBtn" title="Nmap skan turini tanlash">Skan turi ▾</button>
+        <div class="scan-menu-list" id="scanList">
+          <button type="button" data-mode="top100">Tez skan<small>eng mashhur 100 port</small></button>
+          <button type="button" data-mode="top1000">To‘liqroq<small>eng mashhur 1000 port</small></button>
+          <button type="button" data-mode="all">Barcha portlar<small>1-65535 to‘liq tekshiruv</small></button>
+        </div>
+      </div>
       <input type="text" id="input" placeholder="wyrmscan> buyruq yozing..." autocomplete="off" autofocus>
       <button class="btn primary" id="send" type="submit">Yuborish</button>
     </form>
@@ -188,6 +210,9 @@
   const targetForm = document.getElementById('targetForm');
   const targetInput = document.getElementById('targetInput');
   const targetErr = document.getElementById('targetErr');
+  const scanBtn = document.getElementById('scanBtn');
+  const scanList = document.getElementById('scanList');
+  let allowedTargets = [];
   let sid = localStorage.getItem('wyrmscan_sid') || '';
   let busy = false;
 
@@ -402,8 +427,35 @@
   async function loadTargets() {
     const res = await fetch('/api/targets');
     const data = await res.json();
-    renderTargets(data.allowed || []);
+    allowedTargets = data.allowed || [];
+    renderTargets(allowedTargets);
   }
+
+  const SCAN_PROMPTS = {
+    top100: 'eng mashhur 100 ta portni tez tekshir',
+    top1000: 'eng mashhur 1000 ta portni tekshir',
+    all: 'barcha portlarni (1-65535) to‘liq tekshir'
+  };
+
+  scanBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    scanList.classList.toggle('open');
+  });
+  document.addEventListener('click', function () { scanList.classList.remove('open'); });
+  scanList.querySelectorAll('button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      const mode = b.getAttribute('data-mode');
+      let target = input.value.trim();
+      for (const m in SCAN_PROMPTS) {
+        const tail = ' — ' + SCAN_PROMPTS[m];
+        if (target.endsWith(tail)) target = target.slice(0, -tail.length).trim();
+      }
+      if (!target) target = allowedTargets[0] || 'example.com';
+      input.value = target + ' — ' + SCAN_PROMPTS[mode];
+      scanList.classList.remove('open');
+      input.focus();
+    });
+  });
 
   async function updateTargets(action, target) {
     targetErr.textContent = '';
@@ -414,7 +466,8 @@
     });
     const data = await res.json();
     if (!res.ok) { targetErr.textContent = data.error || 'Xato'; return; }
-    renderTargets(data.allowed || []);
+    allowedTargets = data.allowed || [];
+    renderTargets(allowedTargets);
   }
 
   targetForm.addEventListener('submit', function (e) {
