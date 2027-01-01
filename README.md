@@ -1,9 +1,12 @@
 # Wyrmscan Web
 
-Wyrmscan'ning kichik web versiyasi. Buyruqni brauzerda yozasiz, AI agent (Google Gemini) nmap bilan skanerlaydi va o'zbek tilida qisqa javob beradi: ochiq portlar va har bir port orqali nima qilish mumkinligi.
+Wyrmscan'ning kichik web versiyasi. Buyruqni brauzerda yozasiz, AI agent (Google Gemini) skaner vositalari bilan tekshiradi va o'zbek tilida qisqa javob beradi.
 
 ## Imkoniyatlar
-- 🔍 `nmap_scan` — ochiq portlar va servislarni aniqlash (nmap) — yagona vosita
+- 🔍 `nmap_scan` — ochiq portlar va servislarni aniqlash (nmap)
+- ⚡ `rustscan_scan` — tez skan: barcha portlarni RustScan topadi, keyin nmap versiyani aniqlaydi
+- 🛰️ `nikto_scan` — saytdagi xato va zaifliklarni tekshirish (Nikto)
+- 🧩 `whatweb_scan` — sayt qanday texnologiyada yozilganini aniqlash (WhatWeb)
 - 🎚️ Skan turi tugmasi — tez (top 100), eng mashhur 1000 port yoki barcha portlar (to'liq)
 - 🛡️ Whitelist — agent faqat `targets.json` dagi saytlarni tekshiradi (web sahifadan qo'shish/o'chirish mumkin)
 - 📋 Audit log — barcha harakatlar `audit_log.jsonl` ga yoziladi (maxfiy ma'lumotlar yashiriladi)
@@ -17,9 +20,12 @@ python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
 ```
 
-`nmap` tizimda o'rnatilgan bo'lishi kerak:
+Kerakli vositalar tizimda o'rnatilgan bo'lishi kerak:
 ```bash
 sudo apt install nmap
+# ixtiyoriy vositalar (bo'lmasa ham ilova ishlaydi, faqat o'sha vosita xato beradi)
+sudo apt install nikto whatweb
+# RustScan: https://github.com/bee-san/RustScan/releases
 ```
 
 ## Sozlash
@@ -41,7 +47,11 @@ Brauzerda `http://localhost:3000` ni oching.
    - **Tez skan** — eng mashhur 100 port
    - **To'liqroq** — eng mashhur 1000 port
    - **Barcha portlar** — 1-65535 to'liq tekshiruv
-3. Agent nmap bilan skanerlaydi va qisqa javob beradi: ochiq portlar va har bir port orqali nima qilish mumkinligi.
+3. Agent mos vositani tanlaydi va qisqa javob beradi:
+   - `nmap` yoki `rustscan` — ochiq portlar va har bir port orqali nima qilish mumkinligi;
+   - `nikto` — topilgan xato va zaifliklar;
+   - `whatweb` — sayt texnologiyalari.
+4. Qaysi vosita o'rnatilmagan bo'lsa, yuqoridagi badge'da `yo'q` deb ko'rinadi.
 
 ## Eslatma
 ⚠️ **Faqat ruxsat berilgan saytlarni tekshiring. Ruxsatsiz skanerlash qonunga zid.**
