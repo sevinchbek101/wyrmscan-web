@@ -2,9 +2,7 @@
 """
 Wyrmscan Web - kichik web versiyasi (v0.1)
 ------------------------------------------
-AI agent (Google Gemini) ga buyruqni web sahifada berasiz.
-Agent faqat nmap vositasini ishlatadi va natijani O'zbek tilida qisqa qilib beradi:
-ochiq portlar va har bir port orqali nima qilish mumkinligi.
+AI agent (Google Gemini) ga buyruqni web sahifada berasiz. Agent skaner vositalarini ishlatadi va natijani O'zbek tilida qisqa qilib beradi.
 
 Ishga tushirish:  ./venv/bin/python app.py
 """
@@ -59,31 +57,55 @@ API_TIMEOUT_MS = 180000
 TARGETS_FILE = BASE_DIR / "targets.json"
 AUDIT_LOG_FILE = BASE_DIR / "audit_log.jsonl"
 
-NMAP_BIN = shutil.which("nmap") or (
-    str(BASE_DIR / "bin" / "nmap") if (BASE_DIR / "bin" / "nmap").exists() else None
-)
+
+def find_binary(name: str) -> Optional[str]:
+    found = shutil.which(name)
+    if found:
+        return found
+    local = BASE_DIR / "bin" / name
+    if local.exists():
+        return str(local)
+    return None
+
+
+NMAP_BIN = find_binary("nmap")
+RUSTSCAN_BIN = find_binary("rustscan")
+NIKTO_BIN = find_binary("nikto")
+WHATWEB_BIN = find_binary("whatweb")
 NMAP_DATA_DIR = (
     BASE_DIR / "bin" / "nmap-data" if (BASE_DIR / "bin" / "nmap-data").exists() else None
 )
 
 SYSTEM_PROMPT = (
-    "You are 'Wyrmscan', a port-scanning assistant running in a web chat. You have exactly "
-    "one tool: nmap_scan. When the operator names a target, call nmap_scan on that target, "
-    "then read the result and write the final answer in Uzbek. If the operator just chats "
-    "or asks something unrelated to scanning, answer normally in Uzbek without calling the "
-    "tool.\n\n"
+    "You are 'Wyrmscan', a network scanning assistant running in a web chat. You have four "
+    "tools: nmap_scan, rustscan_scan, nikto_scan and whatweb_scan. When the operator names "
+    "a target, pick the right tool, call it, then read the result and write the final answer "
+    "in Uzbek. If the operator just chats or asks something unrelated to scanning, answer "
+    "normally in Uzbek without calling a tool.\n\n"
     "FINAL ANSWER RULES (very important):\n"
     "- Write in very simple Uzbek. Use short lines. No long explanations.\n"
-    "- List ONLY the open ports found (port number and service).\n"
-    "- The tool result starts with a line 'OPEN PORTS SUMMARY (N open): ...'. You MUST list EVERY "
-    "port from that summary, one line per port. Never skip a port. If the summary says 5 ports, "
-    "your answer must have 5 port lines.\n"
+    "- For nmap_scan and rustscan_scan: list ONLY the open ports found (port number and "
+    "service). The tool result starts with a line 'OPEN PORTS SUMMARY (N open): ...'. You MUST "
+    "list EVERY port from that summary, one line per port. Never skip a port. If the summary "
+    "says 5 ports, your answer must have 5 port lines.\n"
     "- For each open port, write one short line: what a person can do through that port "
     "(for example: '22 - SSH: serverga masofadan ulanish mumkin', '80 - HTTP: sayt ochiladi', "
     "'3306 - MySQL: ma'lumotlar bazasi').\n"
+    "- If no open port is found, write one line: 'Ochiq port topilmadi.'\n"
+    "- For nikto_scan: list each issue nikto found, one short line in Uzbek. If there is no "
+    "issue, write one line: 'Muammo topilmadi.'\n"
+    "- For whatweb_scan: list the detected technologies, one short line each. If nothing is "
+    "detected, write one line: 'Texnologiya aniqlanmadi.'\n"
     "- Do not add severity levels, no remediation steps, no extra sections, no summary "
-    "paragraph. Nothing else is needed.\n"
-    "- If no open port is found, write one line: 'Ochiq port topilmadi.'\n\n"
+    "paragraph. Nothing else is needed.\n\n"
+    "TOOL RULES:\n"
+    "- nmap_scan: open ports and service versions. Use it by default, for port questions.\n"
+    "- rustscan_scan: fast all-port scan. Use it when the operator says 'tez skan', 'tezroq', "
+    "'rustscan'.\n"
+    "- nikto_scan: checks a website for issues and weaknesses. Use it when the operator asks "
+    "'nikto', 'xato', 'zaiflik', 'saytni tekshir'.\n"
+    "- whatweb_scan: finds website technologies (CMS, server, framework). Use it when the "
+    "operator asks 'whatweb', 'qanday texnologiya', 'sayt nima bilan yozilgan'.\n\n"
     "SCAN MODE RULES:\n"
     "- nmap_scan has an optional 'mode' argument: 'top100' (fast, 100 most common ports), "
     "'top1000' (1000 most common ports), 'all' (all 65535 ports, full scan).\n"
@@ -286,11 +308,104 @@ def run_nmap(
     return result.stdout or f"(nmap natija qaytarmadi: {result.stderr[:300]})"
 
 
+def web_url(host: str, port: Optional[int], scheme: Optional[str]) -> str:
+    if scheme == "https" or (scheme is None and port == 443):
+        proto, default_port = "https", 443
+    else:
+        proto, default_port = "http", 80
+    if port and port != default_port:
+        return f"{proto}://{host}:{port}"
+    return f"{proto}://{host}"
+
+
+def run_rustscan(
+    host: str, port: Optional[int] = None, scheme: Optional[str] = None, mode: str = "top100"
+) -> str:
+    if not RUSTSCAN_BIN:
+        return (
+            "XATO: rustscan topilmadi. O'rnating: sudo apt install rustscan "
+            "(yoki faylni 'bin/rustscan' ga qo'ying)."
+        )
+    cmd = [RUSTSCAN_BIN, "-a", host, "--ulimit", "5000", "--no-config"]
+    nmap_args = ["-sV", "-T4"]
+    if port:
+        nmap_args = ["-p", str(port)] + nmap_args
+    cmd.extend(["--"] + nmap_args)
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return "(timeout: rustscan_scan belgilangan vaqt ichida tugamadi)"
+    out = (result.stdout or "").strip()
+    if result.stderr:
+        out = (out + "\n" + result.stderr[:500]).strip()
+    return out or f"(rustscan natija qaytarmadi: {result.stderr[:300]})"
+
+
+def run_nikto(
+    host: str, port: Optional[int] = None, scheme: Optional[str] = None, mode: str = "top100"
+) -> str:
+    if not NIKTO_BIN:
+        return (
+            "XATO: nikto topilmadi. O'rnating: sudo apt install nikto "
+            "(yoki faylni 'bin/nikto' ga qo'ying)."
+        )
+    url = web_url(host, port, scheme)
+    cmd = [NIKTO_BIN, "-h", url, "-nointeractive"]
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace", timeout=300
+        )
+    except subprocess.TimeoutExpired:
+        return "(timeout: nikto_scan belgilangan vaqt ichida tugamadi)"
+    out = (result.stdout or "").strip()
+    if result.stderr:
+        out = (out + "\n" + result.stderr[:500]).strip()
+    return out or f"(nikto natija qaytarmadi: {result.stderr[:300]})"
+
+
+def run_whatweb(
+    host: str, port: Optional[int] = None, scheme: Optional[str] = None, mode: str = "top100"
+) -> str:
+    if not WHATWEB_BIN:
+        return (
+            "XATO: whatweb topilmadi. O'rnating: sudo apt install whatweb "
+            "(yoki faylni 'bin/whatweb' ga qo'ying)."
+        )
+    url = web_url(host, port, scheme)
+    cmd = [WHATWEB_BIN, "--color=never", "--no-errors", "-a", "1", url]
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace", timeout=120
+        )
+    except subprocess.TimeoutExpired:
+        return "(timeout: whatweb_scan belgilangan vaqt ichida tugamadi)"
+    out = (result.stdout or "").strip()
+    if result.stderr:
+        out = (out + "\n" + result.stderr[:500]).strip()
+    return out or f"(whatweb natija qaytarmadi: {result.stderr[:300]})"
+
+
 TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "nmap_scan": {
         "description": "Scans open ports and running services/versions on a target using nmap. "
         "Use the 'mode' argument to pick the scan depth: top100 (fast), top1000, or all ports.",
         "run": run_nmap,
+    },
+    "rustscan_scan": {
+        "description": "Fast port scan using RustScan. It scans all ports quickly, then runs "
+        "nmap service detection on the found ports. Use it when the operator wants a fast scan.",
+        "run": run_rustscan,
+    },
+    "nikto_scan": {
+        "description": "Checks a web server for issues and weaknesses using Nikto (dangerous "
+        "files, old components, missing headers). Use it when the operator asks for a website "
+        "check (nikto, xato, zaiflik).",
+        "run": run_nikto,
+    },
+    "whatweb_scan": {
+        "description": "Identifies website technologies (CMS, web server, framework, JavaScript "
+        "libraries) using WhatWeb. Use it when the operator asks what a website is built with.",
+        "run": run_whatweb,
     },
 }
 
@@ -538,7 +653,11 @@ def run_agent_turn(contents: List[Any], emit, operator: str) -> None:
             mode = str(args.get("mode", "") or "top100")
             if mode not in SCAN_MODES:
                 mode = "top100"
-            label = f"{target} · {mode}"
+            label = (
+                f"{target} · {mode}"
+                if fc.name in ("nmap_scan", "rustscan_scan")
+                else target
+            )
             emit({"type": "tool_start", "tool": fc.name, "target": label})
             result = execute_tool(fc.name, target, operator, mode)
             failed = result.startswith("XATO") or result.startswith("(timeout")
@@ -601,11 +720,18 @@ def get_session(sid: str) -> Dict[str, Any]:
 # ============================================================
 @app.route("/")
 def index():
+    tool_badges = [
+        ("nmap", bool(NMAP_BIN)),
+        ("rustscan", bool(RUSTSCAN_BIN)),
+        ("nikto", bool(NIKTO_BIN)),
+        ("whatweb", bool(WHATWEB_BIN)),
+    ]
     return render_template(
         "index.html",
         api_key_set=bool(API_KEY) and API_KEY != "your_api_key_here",
         model=MODEL,
         nmap_found=bool(NMAP_BIN),
+        tool_badges=tool_badges,
     )
 
 
