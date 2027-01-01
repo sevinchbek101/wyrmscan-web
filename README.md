@@ -5,7 +5,7 @@ Wyrmscan'ning kichik web versiyasi. Buyruqni brauzerda yozasiz, AI agent (Google
 ## Imkoniyatlar
 - 🔍 `nmap_scan` — ochiq portlar va servislarni aniqlash (nmap)
 - ⚡ `rustscan_scan` — tez skan: barcha portlarni RustScan topadi, keyin nmap versiyani aniqlaydi
-- 🛰️ `nikto_scan` — saytdagi xato va zaifliklarni tekshirish (Nikto)
+- 🕵️ `nikto_scan` — saytdagi xato va zaifliklarni tekshirish (Nikto)
 - 🧩 `whatweb_scan` — sayt qanday texnologiyada yozilganini aniqlash (WhatWeb)
 - 📦 Avtomatik o'rnatish — vosita bo'lmasa, ilova o'zi o'rnatadi (apt yoki RustScan binari)
 - 🤖 AI tuzatish — o'rnatishda muammo bo'lsa, Gemini yechim topib qayta o'rnatadi
@@ -58,6 +58,7 @@ Agar terminal bo'lmasa (masalan `nohup` bilan), parol so'ralmaydi va o'rnatish `
    - `nikto` — topilgan xato va zaifliklar;
    - `whatweb` — sayt texnologiyalari.
 4. Vosita mavjud bo'lmasa, ilova uni o'zi o'rnatadi. Agar o'rnatish muvaffaqiyatsiz bo'lsa, badge'da `yo'q` deb ko'rinadi va sabab tool kartochkasida yoziladi.
+5. Agar Gemini skanerlash so'rovini rad etsa (masalan "bajara olmayman" deb javob bersa), ilova nishon whitelist'da ekanini va ruxsat borligini eslatib, so'rovni bir marta qayta yuboradi.
 
 ## Eslatma
 ⚠️ **Faqat ruxsat berilgan saytlarni tekshiring. Ruxsatsiz skanerlash qonunga zid.**
