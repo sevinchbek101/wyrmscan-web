@@ -4,6 +4,7 @@ Wyrmscan'ning kichik web versiyasi. Buyruqni brauzerda yozasiz, AI agent (Google
 
 ## Imkoniyatlar
 - 🔍 `nmap_scan` — ochiq portlar va servislarni aniqlash (nmap) — yagona vosita
+- 🎚️ Skan turi tugmasi — tez (top 100), eng mashhur 1000 port yoki barcha portlar (to'liq)
 - 🛡️ Whitelist — agent faqat `targets.json` dagi saytlarni tekshiradi (web sahifadan qo'shish/o'chirish mumkin)
 - 📋 Audit log — barcha harakatlar `audit_log.jsonl` ga yoziladi (maxfiy ma'lumotlar yashiriladi)
 - 💬 Jonli chat — agent qadamlari va natijalari sahifada darhol ko'rinadi
@@ -36,9 +37,10 @@ Brauzerda `http://localhost:3000` ni oching.
 
 ## Foydalanish
 1. Chap panelda "Ruxsat etilgan targetlar" ro'yxatiga saytni qo'shing (masalan `example.com` yoki `localhost:8080`).
-2. Chatga buyruq yozing, masalan:
-   - `example.com saytidagi ochiq portlarni top`
-   - `localhost:8080 dagi zaifliklarni top`
+2. Chatga buyruq yozing yoki "Skan turi" tugmasidan skan chuqurligini tanlang:
+   - **Tez skan** — eng mashhur 100 port
+   - **To'liqroq** — eng mashhur 1000 port
+   - **Barcha portlar** — 1-65535 to'liq tekshiruv
 3. Agent nmap bilan skanerlaydi va qisqa javob beradi: ochiq portlar va har bir port orqali nima qilish mumkinligi.
 
 ## Eslatma
