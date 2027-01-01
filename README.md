@@ -1,12 +1,9 @@
 # Wyrmscan Web
 
-Wyrmscan'ning kichik web versiyasi. Buyruqni brauzerda yozasiz, AI agent (Google Gemini) nmap va web tekshiruvlarini o'zi tanlab ishlatadi va o'zbek tilida hisobot beradi.
+Wyrmscan'ning kichik web versiyasi. Buyruqni brauzerda yozasiz, AI agent (Google Gemini) nmap bilan skanerlaydi va o'zbek tilida qisqa javob beradi: ochiq portlar va har bir port orqali nima qilish mumkinligi.
 
 ## Imkoniyatlar
-- 🔍 `nmap_scan` — ochiq portlar va servislarni aniqlash (nmap)
-- 🧪 `web_param_check` — XSS va LFI tekshiruvi
-- 🧭 `idor_check` — raqamli parametrlarda IDOR tekshiruvi
-- 🔐 `admin_panel_check` — ochiq admin panel va standart parollar
+- 🔍 `nmap_scan` — ochiq portlar va servislarni aniqlash (nmap) — yagona vosita
 - 🛡️ Whitelist — agent faqat `targets.json` dagi saytlarni tekshiradi (web sahifadan qo'shish/o'chirish mumkin)
 - 📋 Audit log — barcha harakatlar `audit_log.jsonl` ga yoziladi (maxfiy ma'lumotlar yashiriladi)
 - 💬 Jonli chat — agent qadamlari va natijalari sahifada darhol ko'rinadi
@@ -42,7 +39,7 @@ Brauzerda `http://localhost:3000` ni oching.
 2. Chatga buyruq yozing, masalan:
    - `example.com saytidagi ochiq portlarni top`
    - `localhost:8080 dagi zaifliklarni top`
-3. Agent qaysi vositani ishlatishni o'zi tanlaydi, natijani o'qib, keyingi qadamni oladi va oxirida hisobot beradi.
+3. Agent nmap bilan skanerlaydi va qisqa javob beradi: ochiq portlar va har bir port orqali nima qilish mumkinligi.
 
 ## Eslatma
 ⚠️ **Faqat ruxsat berilgan saytlarni tekshiring. Ruxsatsiz skanerlash qonunga zid.**
