@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wyrmscan Web — Nmap AI agent</title>
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #111821; --panel2: #0e141c; --border: #1f2b38;
+    --text: #dbe7f3; --dim: #7e90a3; --red: #ff4d5a; --cyan: #39d0e6;
+    --green: #3ddc84; --yellow: #ffcf5c; --mono: "JetBrains Mono", "Fira Code", Consolas, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: radial-gradient(1200px 600px at 20% -10%, #132234 0%, var(--bg) 60%);
+    color: var(--text); display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; padding: 12px 20px;
+    border-bottom: 1px solid var(--border); background: rgba(11,15,20,.8);
+  }
+  .logo { font-family: var(--mono); font-weight: 700; letter-spacing: 1px; font-size: 20px; color: var(--red); }
+  .logo span { color: var(--text); }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge { font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--dim); }
+  .badge.ok { color: var(--green); border-color: #1d4d33; }
+  .badge.bad { color: var(--red); border-color: #5a2530; }
+  .spacer { flex: 1; }
+  .btn {
+    font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--text); padding: 7px 12px; font-size: 13px;
+  }
+  .btn:hover { border-color: var(--cyan); color: var(--cyan); }
+  .btn.primary { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
+  .btn.primary:hover { background: #ff6772; color: #fff; }
+  .btn.primary:disabled { opacity: .5; cursor: wait; }
+
+  .layout { flex: 1; display: flex; min-height: 0; }
+  aside {
+    width: 290px; border-right: 1px solid var(--border); background: var(--panel2);
+    padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+  }
+  aside h2 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--cyan); }
+  aside p { margin: 0; font-size: 12px; color: var(--dim); line-height: 1.5; }
+  .warn { font-size: 12px; color: var(--yellow); background: #2a2312; border: 1px solid #5a4717; border-radius: 8px; padding: 8px 10px; line-height: 1.45; }
+  .target-form { display: flex; gap: 6px; }
+  .target-form input { flex: 1; min-width: 0; }
+  input[type=text] {
+    font: inherit; background: #0a1017; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; outline: none; font-size: 13px;
+  }
+  input[type=text]:focus { border-color: var(--cyan); }
+  .target-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .target-list li {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-family: var(--mono); font-size: 12px; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; word-break: break-all;
+  }
+  .target-list li button { background: none; border: none; color: var(--dim); cursor: pointer; font-size: 14px; line-height: 1; }
+  .target-list li button:hover { color: var(--red); }
+  .err { font-size: 12px; color: var(--red); }
+
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #chat { flex: 1; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+  .empty { margin: auto; text-align: center; color: var(--dim); max-width: 560px; }
+  .empty h3 { color: var(--text); font-weight: 600; margin: 0 0 8px; }
+  .empty p { margin: 0 0 14px; font-size: 14px; line-height: 1.5; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .chip {
+    font-family: var(--mono); font-size: 12px; cursor: pointer; color: var(--cyan);
+    background: #0d1a22; border: 1px solid #1c3a47; border-radius: 999px; padding: 7px 12px;
+  }
+  .chip:hover { background: #12303c; }
+
+  .msg { display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
+  .msg.user { align-items: flex-end; }
+  .bubble {
+    padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.55;
+    max-width: 80%; white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.user .bubble { background: #1a2836; border: 1px solid #25384c; border-bottom-right-radius: 4px; }
+  .msg.bot .bubble {
+    background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px;
+    max-width: 100%; width: fit-content; font-family: var(--mono); font-size: 13px;
+  }
+  .bubble .h { display: block; font-weight: 700; color: var(--cyan); margin-top: 10px; }
+  .bubble .h:first-child { margin-top: 0; }
+  .bubble b { color: #fff; }
+  .bubble code { color: var(--yellow); background: #0a1017; padding: 1px 4px; border-radius: 4px; }
+  .bubble .stamp { display: block; margin-top: 10px; color: var(--dim); font-size: 11px; }
+
+  .tool {
+    font-family: var(--mono); font-size: 12px; background: #0d141c; border: 1px solid var(--border);
+    border-left: 3px solid var(--cyan); border-radius: 8px; padding: 0; width: 100%; max-width: 820px;
+  }
+  .tool.fail { border-left-color: var(--red); }
+  .tool-head {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; user-select: none;
+  }
+  .tool-head .name { color: var(--cyan); font-weight: 600; }
+  .tool.fail .tool-head .name { color: var(--red); }
+  .tool-head .target { color: var(--dim); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-head .state { color: var(--yellow); font-size: 11px; }
+  .tool-head .state.ok { color: var(--green); }
+  .tool-head .state.fail { color: var(--red); }
+  .tool pre {
+    margin: 0; padding: 10px 12px; border-top: 1px solid var(--border); color: #b9c9d9;
+    max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.5;
+  }
+  .tool.collapsed pre { display: none; }
+  .info { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+  .error-box { border: 1px solid #5a2530; background: #251318; color: #ff8f97; border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.5; max-width: 820px; }
+  .thinking { display: inline-flex; gap: 5px; align-items: center; color: var(--dim); font-family: var(--mono); font-size: 12px; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cyan); animation: pulse 1s infinite ease-in-out; }
+  .dot:nth-child(2) { animation-delay: .15s; }
+  .dot:nth-child(3) { animation-delay: .3s; }
+  @keyframes pulse { 0%,100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
+
+  form.composer {
+    display: flex; gap: 10px; padding: 14px 24px; border-top: 1px solid var(--border);
+    background: rgba(11,15,20,.85);
+  }
+  form.composer input { flex: 1; padding: 12px 14px; font-size: 14px; }
+  footer { text-align: center; font-size: 11px; color: var(--dim); padding: 0 0 8px; }
+  @media (max-width: 820px) {
+    .layout { flex-direction: column; }
+    aside { width: 100%; border-right: none; border-bottom: 1px solid var(--border); max-height: 38vh; }
+    #chat { padding: 14px; }
+    form.composer { padding: 10px 12px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">WYRMs<span>CAN</span> <span style="color:var(--dim);font-size:12px;font-weight:400">web</span></div>
+  <div class="badges">
+    <span class="badge">AI: Gemini — {{ model }}</span>
+    <span class="badge {{ 'ok' if nmap_found else 'bad' }}">nmap: {{ 'topildi' if nmap_found else 'yo‘q' }}</span>
+    <span class="badge {{ 'ok' if api_key_set else 'bad' }}">API kalit: {{ 'bor' if api_key_set else 'yo‘q' }}</span>
+  </div>
+  <div class="spacer"></div>
+  <button class="btn" id="newChat" title="Yangi suhbat">Yangi suhbat</button>
+</header>
+
+<div class="layout">
+  <aside>
+    <h2>Ruxsat etilgan targetlar</h2>
+    <p>Agent faqat shu ro‘yxatdagi saytlarni skanerlaydi (<code>targets.json</code>).</p>
+    <div class="warn">⚠️ Faqat ruxsat berilgan saytlarni tekshiring. Ruxsatsiz skanerlash qonunga zid.</div>
+    <form class="target-form" id="targetForm">
+      <input type="text" id="targetInput" placeholder="example.com yoki localhost:8080" autocomplete="off">
+      <button class="btn" type="submit">Qo‘shish</button>
+    </form>
+    <div class="err" id="targetErr"></div>
+    <ul class="target-list" id="targetList"></ul>
+  </aside>
+
+  <main>
+    <div id="chat">
+      <div class="empty" id="empty">
+        <h3>Buyruqni shu yerga yozing</h3>
+        <p>AI agent nmap va web tekshiruvlarini o‘zi tanlaydi, natijalarni o‘zbek tilida hisobot qiladi.</p>
+        <div class="chips">
+          <span class="chip">example.com saytidagi ochiq portlarni top</span>
+          <span class="chip">localhost:3000 dagi zaifliklarni top</span>
+          <span class="chip">scan example.com for vulnerabilities</span>
+        </div>
+      </div>
+    </div>
+    <form class="composer" id="composer">
+      <input type="text" id="input" placeholder="wyrmscan> buyruq yozing..." autocomplete="off" autofocus>
+      <button class="btn primary" id="send" type="submit">Yuborish</button>
+    </form>
+    <footer>Wyrmscan Web — AI-powered pentesting agent. Faqat ruxsat berilgan targetlarda foydalaning.</footer>
+  </main>
+</div>
+
+<script>
+(function () {
+  const chat = document.getElementById('chat');
+  const empty = document.getElementById('empty');
+  const form = document.getElementById('composer');
+  const input = document.getElementById('input');
+  const send = document.getElementById('send');
+  const targetList = document.getElementById('targetList');
+  const targetForm = document.getElementById('targetForm');
+  const targetInput = document.getElementById('targetInput');
+  const targetErr = document.getElementById('targetErr');
+  let sid = localStorage.getItem('wyrmscan_sid') || '';
+  let busy = false;
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function renderReport(text) {
+    const lines = escapeHtml(text).split('\n');
+    return lines.map(function (line) {
+      let l = line;
+      const heading = l.match(/^#{1,4}\s+(.*)$/);
+      if (heading) return '<span class="h">' + heading[1] + '</span>';
+      l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      l = l.replace(/`([^`]+)`/g, '<code>$1</code>');
+      return l;
+    }).join('\n');
+  }
+
+  function scrollDown() { chat.scrollTop = chat.scrollHeight; }
+
+  function addUser(text) {
+    empty.style.display = 'none';
+    const wrap = document.createElement('div');
+    wrap.className = 'msg user';
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = text;
+    wrap.appendChild(bubble);
+    chat.appendChild(wrap);
+    scrollDown();
+  }
+
+  function addBotWrap() {
+    const wrap = document.createElement('div');
+    wrap.className = 'msg bot';
+    chat.appendChild(wrap);
+    scrollDown();
+    return wrap;
+  }
+
+  function addToolCard(wrap, tool, target) {
+    const card = document.createElement('div');
+    card.className = 'tool collapsed';
+    const head = document.createElement('div');
+    head.className = 'tool-head';
+    head.innerHTML =
+      '<span class="name">' + escapeHtml(tool) + '</span>' +
+      '<span class="target">' + escapeHtml(target || '') + '</span>' +
+      '<span class="state">ishlayapti...</span>';
+    const pre = document.createElement('pre');
+    pre.textContent = '';
+    card.appendChild(head);
+    card.appendChild(pre);
+    head.addEventListener('click', function () { card.classList.toggle('collapsed'); });
+    wrap.appendChild(card);
+    scrollDown();
+    return card;
+  }
+
+  function addThinking(wrap) {
+    const el = document.createElement('div');
+    el.className = 'thinking';
+    el.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span> agent ishlamoqda...';
+    wrap.appendChild(el);
+    scrollDown();
+    return el;
+  }
+
+  function handleEvent(ev, ctx) {
+    if (ev.type === 'session') {
+      if (ev.sid && ev.sid !== sid) {
+        sid = ev.sid;
+        localStorage.setItem('wyrmscan_sid', sid);
+      }
+    } else if (ev.type === 'info') {
+      const info = document.createElement('div');
+      info.className = 'info';
+      info.textContent = 'ℹ ' + ev.message;
+      ctx.wrap.insertBefore(info, ctx.thinking);
+      scrollDown();
+    } else if (ev.type === 'tool_start') {
+      ctx.cards[ev.tool + '|' + ev.target] = addToolCard(ctx.wrap, ev.tool, ev.target);
+    } else if (ev.type === 'tool_result') {
+      const key = ev.tool + '|' + ev.target;
+      let card = ctx.cards[key];
+      if (!card) card = addToolCard(ctx.wrap, ev.tool, ev.target);
+      ctx.cards[key] = null;
+      const state = card.querySelector('.state');
+      state.textContent = ev.ok ? 'bajarildi' : 'xato';
+      state.className = 'state ' + (ev.ok ? 'ok' : 'fail');
+      if (!ev.ok) card.classList.add('fail');
+      card.querySelector('pre').textContent = ev.output || '(natija bo‘sh)';
+    } else if (ev.type === 'report') {
+      if (ctx.thinking) { ctx.thinking.remove(); ctx.thinking = null; }
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      const stamp = new Date().toLocaleTimeString();
+      bubble.innerHTML = renderReport(ev.text) + '<span class="stamp">' + stamp + '</span>';
+      ctx.wrap.appendChild(bubble);
+      scrollDown();
+    } else if (ev.type === 'error') {
+      const box = document.createElement('div');
+      box.className = 'error-box';
+      box.textContent = '⚠ ' + ev.message;
+      ctx.wrap.insertBefore(box, ctx.thinking);
+      scrollDown();
+    } else if (ev.type === 'done') {
+      if (ctx.thinking) { ctx.thinking.remove(); ctx.thinking = null; }
+      for (const k in ctx.cards) {
+        const card = ctx.cards[k];
+        if (card) {
+          const st = card.querySelector('.state');
+          st.textContent = 'tugadi';
+          st.className = 'state';
+        }
+      }
+    }
+  }
+
+  async function sendMessage(text) {
+    if (busy || !text.trim()) return;
+    busy = true;
+    send.disabled = true;
+    addUser(text);
+    const wrap = addBotWrap();
+    const ctx = { wrap: wrap, cards: {}, thinking: addThinking(wrap) };
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sid: sid, message: text })
+      });
+      if (!res.ok || !res.body) throw new Error('Server xatosi: ' + res.status);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const r = await reader.read();
+        if (r.done) break;
+        buf += decoder.decode(r.value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          const line = chunk.split('\n').find(function (x) { return x.startsWith('data: '); });
+          if (line) {
+            try { handleEvent(JSON.parse(line.slice(6)), ctx); } catch (e) {}
+          }
+        }
+      }
+    } catch (e) {
+      const box = document.createElement('div');
+      box.className = 'error-box';
+      box.textContent = '⚠ Ulanish xatosi: ' + e.message;
+      wrap.appendChild(box);
+    } finally {
+      if (ctx.thinking) { ctx.thinking.remove(); }
+      busy = false;
+      send.disabled = false;
+      input.focus();
+    }
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    const text = input.value;
+    input.value = '';
+    sendMessage(text);
+  });
+
+  document.querySelectorAll('.chip').forEach(function (chip) {
+    chip.addEventListener('click', function () { sendMessage(chip.textContent); });
+  });
+
+  document.getElementById('newChat').addEventListener('click', async function () {
+    if (busy) return;
+    await fetch('/api/new', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sid: sid })
+    });
+    sid = '';
+    localStorage.removeItem('wyrmscan_sid');
+    chat.querySelectorAll('.msg').forEach(function (m) { m.remove(); });
+    empty.style.display = '';
+  });
+
+  function renderTargets(list) {
+    targetList.innerHTML = '';
+    if (!list.length) {
+      const li = document.createElement('li');
+      li.textContent = '(bo‘sh)';
+      targetList.appendChild(li);
+      return;
+    }
+    list.forEach(function (t) {
+      const li = document.createElement('li');
+      const span = document.createElement('span');
+      span.textContent = t;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.title = 'O‘chirish';
+      btn.textContent = '✕';
+      btn.addEventListener('click', function () { updateTargets('remove', t); });
+      li.appendChild(span);
+      li.appendChild(btn);
+      targetList.appendChild(li);
+    });
+  }
+
+  async function loadTargets() {
+    const res = await fetch('/api/targets');
+    const data = await res.json();
+    renderTargets(data.allowed || []);
+  }
+
+  async function updateTargets(action, target) {
+    targetErr.textContent = '';
+    const res = await fetch('/api/targets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: action, target: target })
+    });
+    const data = await res.json();
+    if (!res.ok) { targetErr.textContent = data.error || 'Xato'; return; }
+    renderTargets(data.allowed || []);
+  }
+
+  targetForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    const val = targetInput.value.trim();
+    if (!val) return;
+    updateTargets('add', val).then(function () { targetInput.value = ''; });
+  });
+
+  loadTargets();
+})();
+</script>
+</body>
+</html>
